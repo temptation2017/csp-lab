@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>csp-lab — Content-Security-Policy 本地检查</title>
+  <meta name="description" content="在浏览器里粘贴 CSP 或响应头，本地拆开指令、标出常见风险，并判断这次资源加载会不会被拦截。不上传。">
+  <style>
+    :root {
+      --bg: #10161a; --bg-2: #171e24; --paper: #1c252c; --ink: #e6eef2;
+      --muted: #8b9aa4; --line: #2b3841;
+      --ok: #3ecfbf; --ok-dim: rgba(62, 207, 191, 0.16);
+      --warn: #e0b45c; --warn-dim: rgba(224, 180, 92, 0.16);
+      --bad: #e06a5c; --bad-dim: rgba(224, 106, 92, 0.16);
+      --info: #6ea8e8; --info-dim: rgba(110, 168, 232, 0.14);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); }
+    body {
+      font-family: "IBM Plex Sans", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.5; min-height: 100vh;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; padding: 1.6rem 1.2rem 3rem; }
+    header h1 {
+      font-family: ui-monospace, "IBM Plex Mono", "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
+      font-size: 1.35rem; font-weight: 600; letter-spacing: 0.02em; margin: 0 0 0.35rem;
+    }
+    header h1 span.accent { color: var(--ok); }
+    .badge {
+      display: inline-block; margin-left: 0.5rem; padding: 0.05rem 0.45rem;
+      border: 1px solid var(--ok); color: var(--ok); font-size: 0.7rem;
+      vertical-align: middle; letter-spacing: 0.04em;
+    }
+    .lede { margin: 0; color: var(--muted); max-width: 52rem; }
+    .panel {
+      margin-top: 1.25rem; background: var(--paper);
+      border: 1px solid var(--line); border-radius: 8px; padding: 0.9rem;
+    }
+    .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 1rem; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    label.field, .field-label { display: block; font-size: 0.8rem; color: var(--muted); margin-bottom: 0.35rem; }
+    textarea, input[type="text"], select {
+      width: 100%; background: var(--bg-2); color: var(--ink);
+      border: 1px solid var(--line); border-radius: 6px;
+      padding: 0.45rem 0.6rem; font: 0.8rem/1.45 ui-monospace, "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
+    }
+    textarea { min-height: 12.5rem; resize: vertical; }
+    textarea.short { min-height: 5.5rem; }
+    textarea:focus, input:focus, select:focus { outline: 1px solid var(--ok); }
+    .req { display: grid; grid-template-columns: 1fr 1fr; gap: 0.45rem; margin-top: 0.55rem; }
+    .req3 { display: grid; grid-template-columns: 8.5rem 1fr 8.5rem; gap: 0.45rem; margin-top: 0.55rem; }
+    @media (max-width: 700px) { .req, .req3 { grid-template-columns: 1fr; } }
+    .row { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.75rem; }
+    button, .file-btn {
+      background: var(--bg-2); color: var(--ink); border: 1px solid var(--line);
+      border-radius: 6px; padding: 0.25rem 0.55rem; font-size: 0.78rem; cursor: pointer;
+    }
+    button:hover, .file-btn:hover { border-color: var(--ok); }
+    button.primary { border-color: #2f6f68; color: var(--ok); }
+    .file-btn { display: inline-block; position: relative; overflow: hidden; }
+    .file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+    .drop { margin-top: 0.55rem; color: var(--muted); font-size: 0.78rem; }
+    #drop.over { outline: 1px dashed var(--ok); }
+    #error { margin-top: 0.6rem; padding: 0.4rem 0.55rem; background: var(--bad-dim); color: var(--bad); border-radius: 6px; font-size: 0.82rem; }
+    .verdict { display: inline-block; padding: 0.2rem 0.55rem; border-radius: 6px; font-size: 0.85rem; margin-bottom: 0.6rem; }
+    .verdict.ok { background: var(--ok-dim); color: var(--ok); }
+    .verdict.warn { background: var(--warn-dim); color: var(--warn); }
+    .verdict.bad { background: var(--bad-dim); color: var(--bad); }
+    #summary { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.2rem 0 0.7rem; }
+    .pill {
+      background: var(--bg-2); border: 1px solid var(--line); border-radius: 999px;
+      padding: 0.15rem 0.6rem; font-size: 0.78rem; color: var(--muted);
+    }
+    .pill b { color: var(--ink); font-weight: 600; }
+    .pill.ok { border-color: #2f6f68; color: var(--ok); }
+    .pill.ok b { color: var(--ok); }
+    .pill.warn { border-color: #7a6230; color: var(--warn); }
+    .pill.warn b { color: var(--warn); }
+    .pill.bad { border-color: #7a3a34; color: var(--bad); }
+    .pill.bad b { color: var(--bad); }
+    h2 { font-size: 0.95rem; margin: 1rem 0 0.45rem; }
+    .policy { margin-bottom: 0.8rem; padding-bottom: 0.4rem; border-bottom: 1px solid var(--line); }
+    pre.raw {
+      margin: 0 0 0.6rem; padding: 0.5rem 0.6rem; background: var(--bg-2);
+      border: 1px solid var(--line); border-radius: 6px; white-space: pre-wrap; word-break: break-word;
+      font: 0.75rem/1.45 ui-monospace, "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
+      color: var(--muted);
+    }
+    .dirs { display: grid; gap: 0.4rem; }
+    .dir {
+      background: var(--bg-2); border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.55rem;
+    }
+    .dir-name {
+      font-family: ui-monospace, "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.78rem; color: var(--ok);
+    }
+    .dir-src {
+      font-family: ui-monospace, "IBM Plex Mono", "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.78rem; word-break: break-word;
+    }
+    .dir-help { color: var(--muted); font-size: 0.75rem; margin-top: 0.15rem; }
+    .flag { border-radius: 6px; padding: 0.4rem 0.55rem; margin: 0.3rem 0; font-size: 0.82rem; }
+    .flag .tag {
+      display: inline-block; font-size: 0.7rem; padding: 0 0.35rem; border-radius: 4px; margin-right: 0.25rem;
+    }
+    .flag.bad { background: var(--bad-dim); }
+    .flag.bad .tag { background: var(--bad-dim); color: var(--bad); border: 1px solid #7a3a34; }
+    .flag.warn { background: var(--warn-dim); }
+    .flag.warn .tag { background: var(--warn-dim); color: var(--warn); border: 1px solid #7a6230; }
+    .flag.info { background: var(--info-dim); }
+    .flag.info .tag { background: var(--info-dim); color: var(--info); border: 1px solid #3d5c80; }
+    .muted { color: var(--muted); }
+    .check-row { border: 1px solid var(--line); border-radius: 6px; padding: 0.45rem 0.55rem; margin: 0.35rem 0; font-size: 0.82rem; }
+    .check-row.ok { border-color: #2f6f68; }
+    .check-row.bad { border-color: #7a3a34; }
+    .check-row ul { margin: 0.25rem 0 0 1.1rem; padding: 0; }
+    #hashOut {
+      margin-top: 0.45rem; white-space: pre-wrap; word-break: break-all;
+      font: 0.75rem/1.45 ui-monospace, "IBM Plex Mono", Menlo, Consolas, monospace;
+      color: var(--muted);
+    }
+    #status { margin: 0 0 0.4rem; color: var(--muted); font-size: 0.8rem; min-height: 1.1em; }
+    footer { margin-top: 1.4rem; color: var(--muted); font-size: 0.78rem; }
+    footer a { color: var(--info); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>csp-lab <span class="accent">CSP</span> <span class="badge">本地 · 不上传</span></h1>
+      <p class="lede">把 <code>Content-Security-Policy</code> 或完整响应头贴进来，在浏览器里拆开指令、标出常见风险，并判断<strong>这次资源加载会不会被拦截</strong>。全部在本机计算。</p>
+    </header>
+
+    <div class="grid">
+      <div class="panel" id="drop">
+        <label class="field" for="input">CSP 或 HTTP 响应头</label>
+        <textarea id="input" spellcheck="false" placeholder="Content-Security-Policy: default-src 'self'; …"></textarea>
+        <div class="row">
+          <button type="button" data-sample="tight">现代收紧</button>
+          <button type="button" data-sample="loose">过于宽松</button>
+          <button type="button" data-sample="missing">缺关键指令</button>
+          <button type="button" data-sample="both">执行 + 仅上报</button>
+          <button type="button" data-sample="dynamic">strict-dynamic</button>
+          <button type="button" data-sample="inline">内联脚本</button>
+          <button type="button" data-sample="ancestors">嵌入限制</button>
+          <button type="button" data-sample="schemes">协议源</button>
+        </div>
+        <div class="row">
+          <label class="file-btn">打开文件<input id="file" type="file" accept=".txt,.http,.headers,.csp,text/plain"></label>
+          <button type="button" id="clear">清空</button>
+          <button type="button" id="copy" class="primary">复制 Markdown 摘要</button>
+        </div>
+        <p class="drop">也可以把文本文件拖到这块区域。域名和策略都请用虚构或公开样例。</p>
+
+        <label class="field" for="documentUrl" style="margin-top:0.85rem">文档 URL（用于 'self' 和未写协议的主机源）</label>
+        <input id="documentUrl" type="text" spellcheck="false" placeholder="https://app.northwind.example/">
+
+        <div class="field-label" style="margin-top:0.75rem">资源检查</div>
+        <div class="req3">
+          <div>
+            <label class="field" for="resType">类型</label>
+            <select id="resType">
+              <option value="script">script</option>
+              <option value="script-attr">script-attr</option>
+              <option value="style">style</option>
+              <option value="style-attr">style-attr</option>
+              <option value="img">img</option>
+              <option value="font">font</option>
+              <option value="connect">connect</option>
+              <option value="media">media</option>
+              <option value="object">object</option>
+              <option value="frame">frame</option>
+              <option value="worker">worker</option>
+              <option value="manifest">manifest</option>
+              <option value="form">form</option>
+              <option value="base">base</option>
+              <option value="frame-ancestor">frame-ancestor</option>
+            </select>
+          </div>
+          <div>
+            <label class="field" for="resUrl">资源 URL（内联可留空）</label>
+            <input id="resUrl" type="text" spellcheck="false" placeholder="https://app.northwind.example/assets/app.js">
+          </div>
+          <div>
+            <label class="field" for="nonce">nonce（可选）</label>
+            <input id="nonce" type="text" spellcheck="false" placeholder="n0nce-…">
+          </div>
+        </div>
+        <label class="field" for="inlineBody" style="margin-top:0.55rem">内联内容（可选，只在本地算 hash）</label>
+        <textarea id="inlineBody" class="short" spellcheck="false" placeholder="把内联 &lt;script&gt; / &lt;style&gt; 的文本贴在这里"></textarea>
+        <pre id="hashOut" hidden></pre>
+        <div id="error" hidden></div>
+      </div>
+
+      <div class="panel">
+        <p id="status"></p>
+        <div id="summary"></div>
+        <div id="detail"></div>
+      </div>
+    </div>
+
+    <footer>
+      纯前端，不把粘贴内容发到任何服务器。按 CSP Level 3 的常见规则做说明，不是完整浏览器实现。源码与说明见
+      <a href="https://github.com/temptation2017/csp-lab">temptation2017/csp-lab</a>。
+    </footer>
+  </div>
+  <script src="csp.js"></script>
+  <script src="samples.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
